@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lentera Archipelago — Keeper of the Dawn Lanterns</title>
+<style>
+  html,body{margin:0;padding:0;background:#07182b;height:100%;overflow:hidden;
+    font-family:Georgia,'Times New Roman',serif;color:#fdf3d8}
+  #wrap{position:fixed;inset:0}
+  canvas#game{position:absolute;inset:0;width:100%;height:100%;display:block}
+  .panel{position:absolute;background:rgba(6,24,40,.78);border:1px solid rgba(255,205,120,.55);
+    border-radius:12px;padding:10px 14px;box-shadow:0 4px 24px rgba(0,0,0,.45);backdrop-filter:blur(3px)}
+  #quest{top:14px;left:14px;max-width:340px}
+  #quest h2{margin:0 0 4px;font-size:15px;letter-spacing:.12em;color:#ffd98a;text-transform:uppercase}
+  #questTitle{font-size:19px;font-weight:bold;margin:0 0 3px}
+  #questText{font-size:14px;line-height:1.45;margin:0;color:#f3e6c4}
+  #questDist{font-size:13px;color:#9fd8e8;margin-top:5px}
+  #stats{top:14px;right:14px;text-align:right;min-width:190px}
+  #stats .row{font-size:15px;margin:2px 0}
+  #stats b{color:#ffd98a}
+  .bar{height:9px;background:rgba(255,255,255,.16);border-radius:5px;overflow:hidden;margin:3px 0 7px}
+  .bar>i{display:block;height:100%;background:linear-gradient(90deg,#ffb347,#ffe29a);width:100%}
+  #energyBar>i{background:linear-gradient(90deg,#3ec6a7,#b8f1d4)}
+  #minimapBox{right:14px;bottom:14px;padding:8px}
+  #minimap{display:block;border-radius:8px}
+  #hint{left:14px;bottom:14px;font-size:13px;color:#e8dcbb}
+  #toast{left:50%;bottom:96px;transform:translateX(-50%);font-size:17px;text-align:center;
+    opacity:0;transition:opacity .35s;pointer-events:none;max-width:70%}
+  #overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    background:radial-gradient(ellipse at 50% 38%,rgba(20,60,95,.55),rgba(3,14,26,.88));z-index:5}
+  #card{max-width:640px;width:88%;text-align:center;padding:34px 40px}
+  #card h1{font-size:46px;margin:0 0 4px;color:#ffe3a1;text-shadow:0 3px 18px rgba(255,170,60,.45)}
+  #card h3{margin:0 0 16px;font-weight:normal;letter-spacing:.28em;font-size:14px;color:#9fd8e8;text-transform:uppercase}
+  #card p{font-size:16.5px;line-height:1.6;color:#f6ead0}
+  #card .keys{font-size:14.5px;color:#cfe3ee;line-height:1.9}
+  kbd{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.35);border-bottom-width:3px;
+    border-radius:6px;padding:1px 8px;font-family:inherit;font-size:13.5px}
+  button{font-family:inherit;font-size:19px;font-weight:bold;cursor:pointer;margin-top:14px;
+    background:linear-gradient(180deg,#ffcf7d,#f0a63c);color:#3a2103;border:none;border-radius:12px;
+    padding:13px 38px;box-shadow:0 6px 20px rgba(240,166,60,.4)}
+  button:hover{filter:brightness(1.08)}
+  .hidden{display:none!important}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game"></canvas>
+  <div id="quest" class="panel hidden">
+    <h2>✦ Keeper's Task</h2>
+    <p id="questTitle"></p><p id="questText"></p><div id="questDist"></div>
+  </div>
+  <div id="stats" class="panel hidden">
+    <div class="row">🕯 Lanterns lit <b id="litCount">0 / 6</b></div>
+    <div class="row">🌅 Until dawn <b id="clock">8:00</b></div>
+    <div class="bar" id="dawnBar"><i></i></div>
+    <div class="row">⚡ Energy</div>
+    <div class="bar" id="energyBar"><i></i></div>
+    <div class="row">⭐ Score <b id="score">0</b> &nbsp; 🫙 Oil <b id="oil">0</b></div>
+  </div>
+  <div id="minimapBox" class="panel hidden"><canvas id="minimap" width="216" height="162"></canvas></div>
+  <div id="hint" class="panel hidden"><kbd>W A S D</kbd> move · <kbd>Shift</kbd> hurry · <kbd>E</kbd> interact · click = sail/walk there · <kbd>M</kbd> chart · <kbd>P</kbd> pause</div>
+  <div id="toast" class="panel"></div>
+  <div id="overlay"><div id="card" class="panel">
+    <h1 id="ovTitle">Lentera Archipelago</h1>
+    <h3 id="ovSub">Keeper of the Dawn Lanterns</h3>
+    <p id="ovText"></p>
+    <p class="keys" id="ovKeys"></p>
+    <button id="ovBtn">Begin the Voyage</button>
+  </div></div>
+</div>
+<script>
+'use strict';
+/* Lentera Archipelago — an original open-world voyage.
+   You are Sari, keeper of the dawn lanterns. A storm snuffed the six
+   great lanterns of the archipelago; relight them all and ring the
+   dawn bell before sunrise, or the fishing fleet cannot find home. */
+
+// ---------- seeded randomness (same archipelago every voyage) ----------
+function mulberry32(seed){let a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;
+  let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;
+  return((t^t>>>14)>>>0)/4294967296;};}
+const rng=mulberry32(20261224);
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const lerp=(a,b,t)=>a+(b-a)*t;
+const dist=(x1,y1,x2,y2)=>Math.hypot(x2-x1,y2-y1);
+
+// ---------- world layout ----------
+const WORLD={w:5200,h:3900};
+const ISLANDS=[
+ {name:'Tanjung Awal', x:760, y:3150, rx:560, ry:430, hue:96},
+ {name:'Pulau Kelapa', x:2050,y:2950, rx:640, ry:470, hue:88},
+ {name:'Bukit Angin',  x:3450,y:3100, rx:600, ry:500, hue:104},
+ {name:'Pulau Karang', x:1250,y:1650, rx:580, ry:440, hue:80},
+ {name:'Lembah Sungai',x:2850,y:1750, rx:760, ry:520, hue:92},
+ {name:'Pulau Kabut',  x:4350,y:1650, rx:560, ry:460, hue:76},
+ {name:'Puncak Fajar', x:2600,y:620,  rx:820, ry:470, hue:100},
+];
+function islandHeight(x,y){ // 0 = open sea, >0 = land (higher inland)
+  let h=0;
+  for(const s of ISLANDS){
+    const dx=(x-s.x)/s.rx, dy=(y-s.y)/s.ry, d=dx*dx+dy*dy;
+    if(d<1) h=Math.max(h,(1-d));
+  }
+  return h;
+}
+const isLand=(x,y)=>islandHeight(x,y)>0.16;
+
+// Landmarks: villages, shrines and the six great lanterns.
+const LANDMARKS=[
+ {name:'Desa Tanjung Awal',x:760,y:3220,kind:'village'},
+ {name:'Dermaga Kelapa',x:1980,y:3060,kind:'dock'},
+ {name:'Pasar Bukit Angin',x:3450,y:3200,kind:'village'},
+ {name:'Kuil Karang',x:1250,y:1560,kind:'shrine'},
+ {name:'Jembatan Sungai',x:2850,y:1900,kind:'bridge'},
+ {name:'Menara Kabut',x:4350,y:1560,kind:'tower'},
+ {name:'Balai Fajar',x:2600,y:700,kind:'shrine'},
+];
+const LANTERNS=[
+ {name:'Lantern of Tanjung',x:980,y:2960},
+ {name:'Lantern of Kelapa', x:2280,y:2720},
+ {name:'Lantern of Angin',  x:3680,y:2900},
+ {name:'Lantern of Karang', x:1080,y:1420},
+ {name:'Lantern of Sungai', x:3120,y:1520},
+ {name:'Lantern of Kabut',  x:4520,y:1420},
+].map(l=>({...l,lit:false,flame:0}));
+const BELL={name:'Dawn Bell of Puncak Fajar',x:2600,y:560};
+
+// Scatter decoration deterministically: palms, pines, rocks, houses, reeds.
+const TREES=[],ROCKS=[],HOUSES=[],REEDS=[];
+for(let i=0;i<2600;i++){
+  const x=rng()*WORLD.w, y=rng()*WORLD.h, h=islandHeight(x,y);
+  if(h>0.30&&rng()<0.75) TREES.push({x,y,s:0.7+rng()*0.9,ph:rng()*6.28,pine:h>0.62});
+  else if(h>0.10&&h<=0.30&&rng()<0.5) REEDS.push({x,y,ph:rng()*6.28});
+  else if(h<=0.10&&rng()<0.10) ROCKS.push({x,y,s:0.6+rng()*1.1,ph:rng()*6.28});
+}
+for(const lm of LANDMARKS) if(lm.kind==='village'||lm.kind==='dock')
+  for(let i=0;i<9;i++){const a=rng()*6.28,r=60+rng()*190;
+    const x=lm.x+Math.cos(a)*r,y=lm.y+Math.sin(a)*r*0.75;
+    if(isLand(x,y)) HOUSES.push({x,y,s:0.8+rng()*0.5,hue:18+rng()*30});}
+// Pickups: oil jars (needed to light lanterns) and mangoes (energy).
+const PICKUPS=[];
+for(let i=0;i<26;i++){const x=200+rng()*(WORLD.w-400),y=200+rng()*(WORLD.h-400);
+  PICKUPS.push({x,y,kind:i%2?'oil':'mango',taken:false,ph:rng()*6.28});}
+LANTERNS.forEach((l,i)=>{ // guarantee oil near every lantern
+  PICKUPS.push({x:l.x+120,y:l.y+90,kind:'oil',taken:false,ph:i});
+  PICKUPS.push({x:l.x-140,y:l.y+60,kind:'oil',taken:false,ph:i+3});
+});
+// Villagers who wander their home island; gulls over the sea.
+const NPCS=LANDMARKS.filter(l=>l.kind==='village').flatMap((lm,vi)=>
+  Array.from({length:5},(_,i)=>({hx:lm.x,hy:lm.y,x:lm.x+(rng()-0.5)*260,
+    y:lm.y+(rng()-0.5)*180,ph:rng()*6.28,hue:(vi*70+i*47)%360,tx:0,ty:0,wait:rng()*3})));
+const GULLS=Array.from({length:22},()=>({x:rng()*WORLD.w,y:rng()*WORLD.h,
+  ph:rng()*6.28,sp:26+rng()*30,dir:rng()*6.28}));
+// Storm squalls drift and sap energy.
+const SQUALLS=Array.from({length:5},(_,i)=>({x:600+rng()*4000,y:500+rng()*2900,
+  r:300+rng()*220,vx:(rng()-0.5)*36,vy:(rng()-0.5)*24,ph:i*1.7}));
+
+// ---------- quests ----------
+const QUESTS=[
+ {title:'Speak with Elder Ratna',text:'The storm snuffed every great lantern. Elder Ratna waits in Desa Tanjung Awal — hear her charge before you sail.',x:760,y:3180,act:'talk'},
+ {title:'Gather lantern oil',text:'Collect 2 jars of golden oil (🫙) from the shore and shallows. Each great lantern drinks one jar to burn again.',need:'oil',count:2},
+ {title:'Light the Lantern of Tanjung',text:'Climb to the first great lantern above your village and press E to pour the oil and strike the flame.',lantern:0},
+ {title:'Sail east to Pulau Kelapa',text:'Take to the water — your little boat waits whenever you step into the sea. Light the Lantern of Kelapa.',lantern:1},
+ {title:'Cross to Bukit Angin',text:'Sail on to the windy hill and light the Lantern of Angin above its market.',lantern:2},
+ {title:'North to Pulau Karang',text:'Turn north across the open sea. The Lantern of Karang guards the coral shrine.',lantern:3},
+ {title:'Up the river valley',text:'Lembah Sungai lies east. Light the Lantern of Sungai by the great bridge.',lantern:4},
+ {title:'Into the mist',text:'Pulau Kabut is the last dark shore. Light the Lantern of Kabut beneath its tower.',lantern:5},
+ {title:'Ring the Dawn Bell!',text:'All six lanterns burn! Sail north to Puncak Fajar and ring the Dawn Bell before sunrise so the fleet finds home.',x:BELL.x,y:BELL.y,act:'bell'},
+];
+
+// ---------- state ----------
+const cv=document.getElementById('game'), ctx=cv.getContext('2d');
+const mm=document.getElementById('minimap'), mmx=mm.getContext('2d');
+let W=0,H=0,DPR=1;
+function resize(){DPR=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;
+  cv.width=W*DPR;cv.height=H*DPR;}
+addEventListener('resize',resize);resize();
+
+const G={mode:'title',t:0,quest:0,score:0,oil:0,energy:100,dawn:480, // 8 minutes
+  px:760,py:3350,vx:0,vy:0,face:1,walk:0,inBoat:false,chart:false,paused:false,
+  camX:760,camY:3350,clickTarget:null,toastT:0,shake:0,won:false};
+const keys={};
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;
+  if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(e.key.toLowerCase()))e.preventDefault();
+  if(e.key.toLowerCase()==='e') interact();
+  if(e.key.toLowerCase()==='m') G.chart=!G.chart;
+  if(e.key.toLowerCase()==='p'&&G.mode==='play') G.paused=!G.paused;
+  if((e.key==='Enter'||e.key===' ')&&G.mode!=='play') startGame();
+});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+cv.addEventListener('pointerdown',e=>{
+  if(G.mode!=='play')return;
+  G.clickTarget={x:G.camX+(e.clientX-W/2),y:G.camY+(e.clientY-H/2)};
+});
+
+// ---------- procedural sound (WebAudio, no files) ----------
+let AC=null,muted=false,gestured=false;
+addEventListener('pointerdown',()=>gestured=true);
+addEventListener('keydown',()=>gestured=true);
+function audio(){if(!gestured)return null;
+  if(!AC){try{AC=new (window.AudioContext||window.webkitAudioContext)();}catch(e){}}
+  if(AC&&AC.state==='suspended')AC.resume();return AC;}
+function tone(f,dur,type='sine',vol=0.12,slide=0){const ac=audio();if(!ac||muted)return;
+  const o=ac.createOscillator(),g=ac.createGain();o.type=type;o.frequency.value=f;
+  if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,f+slide),ac.currentTime+dur);
+  g.gain.setValueAtTime(vol,ac.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.0001,ac.currentTime+dur);
+  o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+dur);}
+const sfx={
+  pickup(){tone(880,.14,'sine',.10);setTimeout(()=>tone(1320,.18,'sine',.09),70);},
+  light(){[523,659,784,1046].forEach((f,i)=>setTimeout(()=>tone(f,.5,'triangle',.12),i*110));},
+  talk(){tone(440,.12,'triangle',.08);setTimeout(()=>tone(554,.16,'triangle',.08),110);},
+  bell(){[784,988,1175,1568].forEach((f,i)=>setTimeout(()=>tone(f,1.4,'sine',.14),i*260));},
+  storm(){tone(110,.5,'sawtooth',.045,-50);},
+  win(){[523,659,784,1046,1318].forEach((f,i)=>setTimeout(()=>tone(f,.7,'triangle',.13),i*150));},
+  lose(){[392,330,262,196].forEach((f,i)=>setTimeout(()=>tone(f,.6,'triangle',.11),i*200));},
+};
+
+// ---------- helpers ----------
+const $=id=>document.getElementById(id);
+function toast(msg,secs=3.4){const el=$('toast');el.textContent=msg;el.style.opacity=1;G.toastT=secs;}
+function questTarget(){const q=QUESTS[G.quest];if(!q)return null;
+  if(q.lantern!==undefined){const l=LANTERNS[q.lantern];return{x:l.x,y:l.y};}
+  if(q.need==='oil'){let best=null,bd=1e9;
+    for(const p of PICKUPS)if(p.kind==='oil'&&!p.taken){
+      const d=dist(G.px,G.py,p.x,p.y);if(d<bd){bd=d;best=p;}}
+    return best?{x:best.x,y:best.y}:null;}
+  return{x:q.x,y:q.y};}
+function advanceQuest(){G.quest++;G.score+=150;refreshQuest();
+  if(QUESTS[G.quest])toast('✦ New task: '+QUESTS[G.quest].title);}
+function refreshQuest(){const q=QUESTS[G.quest];
+  if(q){$('questTitle').textContent=q.title;$('questText').textContent=q.text;}}
+function interact(){
+  if(G.mode!=='play'||G.paused)return;
+  const q=QUESTS[G.quest];if(!q)return;
+  const t=questTarget();
+  if(q.act==='talk'&&dist(G.px,G.py,q.x,q.y)<130){
+    sfx.talk();toast('Elder Ratna: “Sari, light all six lanterns and ring the dawn bell. Take oil, mind the squalls, and hurry — dawn waits for no one.”',6);
+    advanceQuest();return;}
+  if(q.lantern!==undefined){const l=LANTERNS[q.lantern];
+    if(dist(G.px,G.py,l.x,l.y)<120){
+      if(G.oil<1){toast('This lantern needs a jar of oil 🫙 — gather one from the shore first.');return;}
+      G.oil--;l.lit=true;G.score+=400;G.shake=6;sfx.light();
+      toast('🕯 '+l.name+' burns again! ('+LANTERNS.filter(a=>a.lit).length+' of 6)');
+      advanceQuest();return;}}
+  if(q.act==='bell'&&dist(G.px,G.py,BELL.x,BELL.y)<140){winGame();return;}
+  if(t)toast('Follow the golden route — your task marker is '+Math.round(dist(G.px,G.py,t.x,t.y)/10)+' paces away.');
+}
+function endGame(won,why){
+  G.mode='end';G.won=won;
+  const lit=LANTERNS.filter(l=>l.lit).length;
+  if(won){G.score+=Math.round(G.dawn)*5+Math.round(G.energy)*3;sfx.win();}
+  else sfx.lose();
+  $('ovTitle').textContent=won?'🌅 Dawn over the Archipelago':'🌑 The Fleet Is Lost';
+  $('ovSub').textContent=won?'Every lantern burns':'The lanterns went dark';
+  $('ovText').textContent=why+' Lanterns lit: '+lit+' of 6 · Final score: '+G.score+
+    ' · Time to spare: '+fmtClock(Math.max(0,G.dawn))+'.';
+  $('ovKeys').innerHTML='Sail again and beat your score — the squalls drift differently every voyage.';
+  $('ovBtn').textContent='Sail Again';
+  $('overlay').classList.remove('hidden');
+}
+function winGame(){endGame(true,'The Dawn Bell rings across the water and six golden flames answer. Fishing boats turn for home through the brightening mist.');}
+function fmtClock(s){s=Math.ceil(s);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');}
+
+// ---------- update ----------
+function update(dt){
+  G.t+=dt;
+  for(const l of LANTERNS) l.flame=lerp(l.flame,l.lit?1:0,dt*2);
+  for(const g of GULLS){g.x+=Math.cos(g.dir)*g.sp*dt;g.y+=Math.sin(g.dir)*g.sp*dt*0.6;
+    if(g.x<0||g.x>WORLD.w||g.y<0||g.y>WORLD.h)g.dir+=Math.PI;}
+  for(const n of NPCS){n.wait-=dt;
+    if(n.wait<=0){n.tx=n.hx+(rng()-0.5)*320;n.ty=n.hy+(rng()-0.5)*220;n.wait=2+rng()*4;}
+    const d=dist(n.x,n.y,n.tx,n.ty);
+    if(d>6&&isLand(n.tx,n.ty)){n.x+=(n.tx-n.x)/d*34*dt;n.y+=(n.ty-n.y)/d*34*dt;n.ph+=dt*7;}}
+  for(const s of SQUALLS){s.x+=s.vx*dt;s.y+=s.vy*dt;
+    if(s.x<200||s.x>WORLD.w-200)s.vx*=-1;
+    if(s.y<200||s.y>WORLD.h-200)s.vy*=-1;}
+  if(G.mode!=='play'||G.paused)return;
+
+  // movement: keys, or click-to-sail target
+  let mx=(keys['d']||keys['arrowright']?1:0)-(keys['a']||keys['arrowleft']?1:0);
+  let my=(keys['s']||keys['arrowdown']?1:0)-(keys['w']||keys['arrowup']?1:0);
+  if(mx||my)G.clickTarget=null;
+  else if(G.clickTarget){const dx=G.clickTarget.x-G.px,dy=G.clickTarget.y-G.py;
+    const d=Math.hypot(dx,dy);
+    if(d<24)G.clickTarget=null;else{mx=dx/d;my=dy/d;}}
+  const land=isLand(G.px,G.py);
+  G.inBoat=!land;
+  const hurry=keys['shift']&&G.energy>1;
+  const speed=(land?(hurry?330:215):(hurry?430:300));
+  const m=Math.hypot(mx,my)||1;
+  G.vx=lerp(G.vx,mx/m*speed*(mx||my?1:0),dt*6);
+  G.vy=lerp(G.vy,my/m*speed*(mx||my?1:0),dt*6);
+  G.px=clamp(G.px+G.vx*dt,40,WORLD.w-40);
+  G.py=clamp(G.py+G.vy*dt,40,WORLD.h-40);
+  const moving=Math.hypot(G.vx,G.vy)>24;
+  if(moving){G.walk+=dt*(land?9:4);if(Math.abs(G.vx)>12)G.face=G.vx>0?1:-1;}
+  if(hurry&&moving)G.energy=Math.max(0,G.energy-dt*4.5);
+  else G.energy=Math.min(100,G.energy+dt*1.1);
+
+  // squalls drain energy and push the boat
+  for(const s of SQUALLS)if(dist(G.px,G.py,s.x,s.y)<s.r){
+    G.energy=Math.max(0,G.energy-dt*7);G.px+=s.vx*dt*0.7;G.py+=s.vy*dt*0.7;
+    if(Math.random()<dt*0.5)sfx.storm();
+    if(G.energy<=0){endGame(false,'Exhausted in the storm squall, Sari drifts until the light fails.');return;}}
+
+  // pickups
+  for(const p of PICKUPS)if(!p.taken&&dist(G.px,G.py,p.x,p.y)<52){
+    p.taken=true;sfx.pickup();
+    if(p.kind==='oil'){G.oil++;G.score+=40;toast('🫙 Jar of lantern oil collected ('+G.oil+' carried)');}
+    else{G.energy=Math.min(100,G.energy+38);G.score+=25;toast('🥭 Sweet mango — energy restored');}
+    const q=QUESTS[G.quest];
+    if(q&&q.need==='oil'&&G.oil>=q.count)advanceQuest();}
+
+  // dawn countdown = lose condition
+  G.dawn-=dt;
+  if(G.dawn<=0){G.dawn=0;endGame(false,'The sun rises on dark lanterns. Without their light the fleet cannot find the channel home.');return;}
+
+  // camera follows with a little lookahead
+  G.camX=lerp(G.camX,clamp(G.px+G.vx*0.35,W/2-200,WORLD.w-W/2+200),dt*3.2);
+  G.camY=lerp(G.camY,clamp(G.py+G.vy*0.35,H/2-200,WORLD.h-H/2+200),dt*3.2);
+  if(G.toastT>0){G.toastT-=dt;if(G.toastT<=0)$('toast').style.opacity=0;}
+  G.shake=Math.max(0,G.shake-dt*14);
+}
+
+// ---------- rendering ----------
+function drawPerson(x,y,face,walk,hue,scale=1){
+  const bob=Math.abs(Math.sin(walk))*3*scale, sw=Math.sin(walk)*7*scale;
+  ctx.save();ctx.translate(x,y-bob);ctx.scale(face*scale,scale);
+  ctx.fillStyle='rgba(0,0,0,.25)';ctx.beginPath();ctx.ellipse(0,16+bob,11,4,0,0,7);ctx.fill();
+  ctx.strokeStyle='#3a2a1c';ctx.lineWidth=5;ctx.lineCap='round';
+  ctx.beginPath();ctx.moveTo(0,2);ctx.lineTo(sw,16);ctx.moveTo(0,2);ctx.lineTo(-sw,16);ctx.stroke();
+  ctx.fillStyle=`hsl(${hue},62%,46%)`;
+  ctx.beginPath();ctx.moveTo(-8,4);ctx.quadraticCurveTo(0,-16,8,4);ctx.lineTo(6,8);ctx.lineTo(-6,8);ctx.closePath();ctx.fill();
+  ctx.strokeStyle=`hsl(${hue},55%,38%)`;ctx.lineWidth=4.5;
+  ctx.beginPath();ctx.moveTo(0,-8);ctx.lineTo(-sw*0.8,4);ctx.moveTo(0,-8);ctx.lineTo(sw*0.8,4);ctx.stroke();
+  ctx.fillStyle='#e8b08a';ctx.beginPath();ctx.arc(0,-19,7.5,0,7);ctx.fill();
+  ctx.fillStyle='#2c1c10';ctx.beginPath();ctx.arc(-1,-22,7.6,Math.PI*0.95,Math.PI*2.05);ctx.fill();
+  ctx.fillStyle='#f4c95d';ctx.beginPath();ctx.ellipse(0,-25,11,3.4,0,0,7);ctx.fill(); // woven hat
+  ctx.restore();
+}
+function drawBoat(x,y,face,walk){
+  const bob=Math.sin(G.t*2.2)*2.5;
+  ctx.save();ctx.translate(x,y+bob);ctx.scale(face,1);
+  ctx.fillStyle='rgba(255,255,255,.35)';
+  ctx.beginPath();ctx.ellipse(-6,17,44,7,0,0,7);ctx.fill();
+  ctx.fillStyle='#7a4a24';ctx.beginPath();
+  ctx.moveTo(-40,-4);ctx.quadraticCurveTo(0,20,46,-8);ctx.lineTo(36,-14);ctx.lineTo(-32,-13);
+  ctx.closePath();ctx.fill();
+  ctx.fillStyle='#9a6332';ctx.fillRect(-34,-15,72,6);
+  ctx.strokeStyle='#5d3a1c';ctx.lineWidth=4;
+  ctx.beginPath();ctx.moveTo(2,-14);ctx.lineTo(2,-64);ctx.stroke();
+  const fl=Math.sin(G.t*3)*4;
+  ctx.fillStyle='#fdf3d8';ctx.beginPath();
+  ctx.moveTo(4,-63);ctx.quadraticCurveTo(34+fl,-40,5,-16);ctx.closePath();ctx.fill();
+  ctx.fillStyle='#e2574c';ctx.beginPath();
+  ctx.moveTo(2,-64);ctx.lineTo(24+fl,-58);ctx.lineTo(2,-52);ctx.closePath();ctx.fill();
+  ctx.restore();
+  drawPerson(x-14*face,y-8,face,walk*0.3,174,0.92);
+}
+function drawLantern(l){
+  const {x,y}=l;
+  ctx.fillStyle='rgba(0,0,0,.28)';ctx.beginPath();ctx.ellipse(x,y+8,30,9,0,0,7);ctx.fill();
+  ctx.fillStyle='#5b4a3a';ctx.fillRect(x-7,y-86,14,92);
+  ctx.fillStyle='#6e5a46';ctx.fillRect(x-16,y-20,32,10);ctx.fillRect(x-13,y-58,26,8);
+  // lantern house
+  ctx.fillStyle='#3d2c1e';ctx.fillRect(x-20,y-128,40,44);
+  const glow=l.flame;
+  const grad=ctx.createRadialGradient(x,y-106,4,x,y-106,150);
+  grad.addColorStop(0,`rgba(255,196,86,${0.75*glow+0.06})`);
+  grad.addColorStop(1,'rgba(255,196,86,0)');
+  ctx.fillStyle=grad;ctx.beginPath();ctx.arc(x,y-106,150,0,7);ctx.fill();
+  ctx.fillStyle=glow>0.05?`rgba(255,${190+Math.round(40*Math.sin(G.t*7+x))},90,${0.35+0.65*glow})`:'#24313d';
+  ctx.fillRect(x-13,y-121,26,30);
+  ctx.fillStyle='#8a3324';ctx.beginPath();
+  ctx.moveTo(x-28,y-128);ctx.lineTo(x,y-152);ctx.lineTo(x+28,y-128);ctx.closePath();ctx.fill();
+  if(glow>0.05){ctx.fillStyle='#fff3c4';
+    ctx.beginPath();ctx.ellipse(x,y-104+Math.sin(G.t*9+x)*1.6,5.5,10*glow+3,0,0,7);ctx.fill();}
+  label(l.name,x,y-166,l.lit?'#ffe3a1':'#cfe3ee');
+}
+function label(text,x,y,color='#fdf3d8',size=17){
+  ctx.font=`bold ${size}px Georgia,serif`;ctx.textAlign='center';
+  ctx.lineWidth=4;ctx.strokeStyle='rgba(4,20,34,.75)';
+  ctx.strokeText(text,x,y);ctx.fillStyle=color;ctx.fillText(text,x,y);
+}
+function drawWorld(){
+  const dawnT=1-G.dawn/480; // 0 night -> 1 sunrise
+  const camX=G.mode==='title'?2600+Math.sin(G.t*0.05)*900:G.camX;
+  const camY=G.mode==='title'?1950+Math.cos(G.t*0.04)*500:G.camY;
+  const shx=(Math.random()-0.5)*G.shake, shy=(Math.random()-0.5)*G.shake;
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  // sea
+  const sea=ctx.createLinearGradient(0,0,0,H);
+  sea.addColorStop(0,`rgb(${10+dawnT*30},${52+dawnT*40},${86+dawnT*36})`);
+  sea.addColorStop(1,`rgb(${6+dawnT*22},${38+dawnT*34},${70+dawnT*30})`);
+  ctx.fillStyle=sea;ctx.fillRect(0,0,W,H);
+  ctx.save();ctx.translate(W/2-camX+shx,H/2-camY+shy);
+  const vx0=camX-W/2-120,vx1=camX+W/2+120,vy0=camY-H/2-120,vy1=camY+H/2+120;
+  // waves
+  ctx.strokeStyle='rgba(190,230,245,.28)';ctx.lineWidth=2;ctx.lineCap='round';
+  for(let i=0;i<130;i++){const wx=((i*733)%WORLD.w),wy=((i*1049)%WORLD.h);
+    if(wx<vx0||wx>vx1||wy<vy0||wy>vy1)continue;
+    const o=Math.sin(G.t*1.6+i)*9;
+    ctx.beginPath();ctx.arc(wx+o,wy,13,Math.PI*1.15,Math.PI*1.85);ctx.stroke();}
+  // islands: sand rim, grass, highland
+  for(const s of ISLANDS){
+    if(s.x+s.rx<vx0||s.x-s.rx>vx1||s.y+s.ry<vy0||s.y-s.ry>vy1)continue;
+    const layers=[[1,'#e8d29a'],[0.92,`hsl(${s.hue},44%,${34+dawnT*10}%)`],
+                  [0.66,`hsl(${s.hue},48%,${40+dawnT*10}%)`],[0.4,`hsl(${s.hue+8},42%,${47+dawnT*9}%)`]];
+    for(const [k,c] of layers){ctx.fillStyle=c;ctx.beginPath();
+      ctx.ellipse(s.x,s.y,s.rx*k,s.ry*k,0,0,7);ctx.fill();}
+    label(s.name,s.x,s.y-s.ry*0.86,'rgba(253,243,216,.92)',21);
+  }
+  // golden route to the current task
+  const tgt=G.mode==='play'?questTarget():null;
+  if(tgt){ctx.save();ctx.strokeStyle='rgba(255,205,110,.85)';ctx.lineWidth=4;
+    ctx.setLineDash([16,14]);ctx.lineDashOffset=-G.t*46;
+    ctx.beginPath();ctx.moveTo(G.px,G.py);
+    ctx.quadraticCurveTo((G.px+tgt.x)/2,(G.py+tgt.y)/2-90,tgt.x,tgt.y);ctx.stroke();
+    ctx.setLineDash([]);
+    const pulse=1+Math.sin(G.t*4)*0.18;
+    ctx.strokeStyle='#ffd98a';ctx.lineWidth=3.5;
+    ctx.beginPath();ctx.arc(tgt.x,tgt.y,44*pulse,0,7);ctx.stroke();
+    ctx.fillStyle='#ffd98a';ctx.font='30px Georgia';ctx.textAlign='center';
+    ctx.fillText('✦',tgt.x,tgt.y-58-Math.sin(G.t*4)*6);
+    ctx.restore();}
+  // reeds, rocks
+  for(const r of REEDS){if(r.x<vx0||r.x>vx1||r.y<vy0||r.y>vy1)continue;
+    ctx.strokeStyle='rgba(90,160,110,.8)';ctx.lineWidth=2.4;
+    const sw=Math.sin(G.t*2+r.ph)*4;
+    ctx.beginPath();ctx.moveTo(r.x,r.y);ctx.quadraticCurveTo(r.x+sw,r.y-16,r.x+sw*1.6,r.y-30);ctx.stroke();}
+  for(const r of ROCKS){if(r.x<vx0||r.x>vx1||r.y<vy0||r.y>vy1)continue;
+    ctx.fillStyle='#5d6b74';ctx.beginPath();
+    ctx.ellipse(r.x,r.y,20*r.s,13*r.s,0,Math.PI,0);ctx.fill();
+    ctx.fillStyle='rgba(255,255,255,.4)';
+    ctx.beginPath();ctx.ellipse(r.x,r.y+3,26*r.s,6*r.s,0,0,7);ctx.fill();}
+  // houses
+  for(const h of HOUSES){if(h.x<vx0||h.x>vx1||h.y<vy0||h.y>vy1)continue;
+    ctx.save();ctx.translate(h.x,h.y);ctx.scale(h.s,h.s);
+    ctx.fillStyle='rgba(0,0,0,.22)';ctx.beginPath();ctx.ellipse(0,16,30,8,0,0,7);ctx.fill();
+    ctx.fillStyle='#e9dcc0';ctx.fillRect(-24,-16,48,32);
+    ctx.fillStyle=`hsl(${h.hue},58%,42%)`;ctx.beginPath();
+    ctx.moveTo(-31,-16);ctx.lineTo(0,-42);ctx.lineTo(31,-16);ctx.closePath();ctx.fill();
+    ctx.fillStyle='#5d3a1c';ctx.fillRect(-6,-2,12,18);
+    ctx.fillStyle='rgba(255,205,110,.95)';ctx.fillRect(-19,-9,9,9);ctx.fillRect(11,-9,9,9);
+    ctx.restore();}
+  // landmark structures
+  for(const lm of LANDMARKS){
+    if(lm.x<vx0||lm.x>vx1||lm.y<vy0||lm.y>vy1)continue;
+    if(lm.kind==='shrine'||lm.kind==='tower'){
+      ctx.fillStyle='#8d99a4';ctx.fillRect(lm.x-26,lm.y-90,52,96);
+      ctx.fillStyle='#a7b4be';ctx.fillRect(lm.x-34,lm.y-104,68,16);
+      ctx.fillStyle='#c0392b';ctx.beginPath();
+      ctx.moveTo(lm.x-40,lm.y-104);ctx.lineTo(lm.x,lm.y-140);ctx.lineTo(lm.x+40,lm.y-104);
+      ctx.closePath();ctx.fill();
+      ctx.fillStyle='rgba(255,205,110,.95)';ctx.fillRect(lm.x-8,lm.y-72,16,24);
+    }else if(lm.kind==='dock'){
+      ctx.fillStyle='#8a5f36';
+      for(let i=0;i<6;i++)ctx.fillRect(lm.x-90+i*30,lm.y+40,26,10);
+      ctx.fillRect(lm.x-95,lm.y+30,8,44);ctx.fillRect(lm.x+80,lm.y+30,8,44);
+    }else if(lm.kind==='bridge'){
+      ctx.strokeStyle='#9a6a3c';ctx.lineWidth=16;ctx.beginPath();
+      ctx.moveTo(lm.x-230,lm.y+70);ctx.quadraticCurveTo(lm.x,lm.y-40,lm.x+230,lm.y+70);ctx.stroke();
+      ctx.strokeStyle='#c99a5e';ctx.lineWidth=4;ctx.beginPath();
+      ctx.moveTo(lm.x-230,lm.y+48);ctx.quadraticCurveTo(lm.x,lm.y-62,lm.x+230,lm.y+48);ctx.stroke();
+    }
+    label(lm.name,lm.x,lm.y-(lm.kind==='village'?118:158),'#fdf3d8',18);
+  }
+  // dawn bell
+  {const b=BELL;ctx.fillStyle='#6e5a46';ctx.fillRect(b.x-8,b.y-96,16,102);
+   ctx.fillStyle='#8a3324';ctx.beginPath();
+   ctx.moveTo(b.x-44,b.y-96);ctx.lineTo(b.x,b.y-132);ctx.lineTo(b.x+44,b.y-96);ctx.closePath();ctx.fill();
+   const sway=Math.sin(G.t*2.4)*0.14;
+   ctx.save();ctx.translate(b.x,b.y-92);ctx.rotate(sway);
+   ctx.fillStyle='#f4c95d';ctx.beginPath();
+   ctx.moveTo(-17,34);ctx.quadraticCurveTo(-19,2,0,-6);ctx.quadraticCurveTo(19,2,17,34);
+   ctx.closePath();ctx.fill();ctx.restore();
+   label(b.name,b.x,b.y-148,'#ffe3a1',19);}
+  // pickups bobbing
+  for(const p of PICKUPS){if(p.taken||p.x<vx0||p.x>vx1||p.y<vy0||p.y>vy1)continue;
+    const bob=Math.sin(G.t*3+p.ph)*4;
+    ctx.fillStyle='rgba(255,220,140,.30)';
+    ctx.beginPath();ctx.arc(p.x,p.y+bob,24,0,7);ctx.fill();
+    ctx.font='30px Georgia';ctx.textAlign='center';
+    ctx.fillText(p.kind==='oil'?'🫙':'🥭',p.x,p.y+bob+10);}
+  // trees sorted-ish by y with actors handled after
+  for(const t of TREES){if(t.x<vx0||t.x>vx1||t.y<vy0||t.y>vy1)continue;
+    const sw=Math.sin(G.t*1.7+t.ph)*3;
+    ctx.strokeStyle='#6b4423';ctx.lineWidth=5*t.s;ctx.lineCap='round';
+    ctx.beginPath();ctx.moveTo(t.x,t.y);
+    ctx.quadraticCurveTo(t.x+sw*0.4,t.y-26*t.s,t.x+sw,t.y-46*t.s);ctx.stroke();
+    if(t.pine){ctx.fillStyle='#2e6b46';
+      for(let i=0;i<3;i++){const w=(34-i*8)*t.s,yy=t.y-(34+i*22)*t.s;
+        ctx.beginPath();ctx.moveTo(t.x+sw-w/2,yy);ctx.lineTo(t.x+sw,yy-30*t.s);
+        ctx.lineTo(t.x+sw+w/2,yy);ctx.closePath();ctx.fill();}}
+    else{ctx.strokeStyle='#3f9e5f';ctx.lineWidth=4.4*t.s;
+      for(let i=0;i<6;i++){const a=i/6*6.28+0.4;
+        ctx.beginPath();ctx.moveTo(t.x+sw,t.y-46*t.s);
+        ctx.quadraticCurveTo(t.x+sw+Math.cos(a)*30*t.s,t.y-46*t.s+Math.sin(a)*12*t.s-12*t.s,
+          t.x+sw+Math.cos(a)*44*t.s,t.y-46*t.s+Math.sin(a)*20*t.s+8*t.s);ctx.stroke();}}}
+  for(const n of NPCS)drawPerson(n.x,n.y,1,n.ph,n.hue,0.95);
+  for(const l of LANTERNS)drawLantern(l);
+  // elder marker
+  if(G.quest===0&&G.mode==='play'){label('Elder Ratna',760,3096,'#ffe3a1',18);
+    drawPerson(760,3180,1,G.t*2,28,1.05);}
+  // player
+  if(G.mode!=='title'){
+    if(G.inBoat)drawBoat(G.px,G.py,G.face,G.walk);
+    else drawPerson(G.px,G.py,G.face,G.walk,174,1.12);
+    label('Sari · Keeper',G.px,G.py-(G.inBoat?92:56),'#b8f1d4',15);
+  }
+  // squalls
+  for(const s of SQUALLS){
+    const g=ctx.createRadialGradient(s.x,s.y,10,s.x,s.y,s.r);
+    g.addColorStop(0,'rgba(38,52,72,.62)');g.addColorStop(1,'rgba(38,52,72,0)');
+    ctx.fillStyle=g;ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,7);ctx.fill();
+    ctx.strokeStyle='rgba(200,225,245,.5)';ctx.lineWidth=2;
+    for(let i=0;i<26;i++){const rx=s.x+((i*97+G.t*260)%(s.r*1.5))-s.r*0.75;
+      const ry=s.y+((i*61+G.t*420)%(s.r*1.1))-s.r*0.55;
+      ctx.beginPath();ctx.moveTo(rx,ry);ctx.lineTo(rx-7,ry+17);ctx.stroke();}
+    label('⛈ storm squall',s.x,s.y-s.r*0.55,'rgba(220,238,250,.9)',16);
+  }
+  // gulls
+  ctx.strokeStyle='rgba(255,255,255,.9)';ctx.lineWidth=2.6;
+  for(const g of GULLS){if(g.x<vx0||g.x>vx1||g.y<vy0||g.y>vy1)continue;
+    const f=Math.sin(G.t*9+g.ph)*6;
+    ctx.beginPath();ctx.moveTo(g.x-13,g.y-f);ctx.quadraticCurveTo(g.x,g.y+3,g.x,g.y);
+    ctx.quadraticCurveTo(g.x,g.y+3,g.x+13,g.y-f);ctx.stroke();}
+  ctx.restore();
+  // dawn sky tint + vignette
+  const sky=ctx.createLinearGradient(0,0,0,H*0.55);
+  sky.addColorStop(0,`rgba(255,${140+Math.round(dawnT*60)},80,${dawnT*0.20})`);
+  sky.addColorStop(1,'rgba(255,150,80,0)');
+  ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+  if(G.paused&&G.mode==='play'){ctx.fillStyle='rgba(4,16,28,.55)';ctx.fillRect(0,0,W,H);
+    label('⏸ Paused — press P to sail on',W/2,H/2,'#ffe3a1',30);}
+  if(G.chart)drawChart();
+}
+function drawChart(){
+  ctx.fillStyle='rgba(6,24,40,.92)';
+  const cw=Math.min(W*0.86,980),ch=cw*0.75,x0=(W-cw)/2,y0=(H-ch)/2;
+  ctx.fillRect(x0,y0,cw,ch);
+  ctx.strokeStyle='rgba(255,205,120,.7)';ctx.lineWidth=2;ctx.strokeRect(x0,y0,cw,ch);
+  const sx=cw/WORLD.w,sy=ch/WORLD.h;
+  ctx.fillStyle='#123c5c';ctx.fillRect(x0+4,y0+4,cw-8,ch-8);
+  for(const s of ISLANDS){ctx.fillStyle=`hsl(${s.hue},45%,42%)`;ctx.beginPath();
+    ctx.ellipse(x0+s.x*sx,y0+s.y*sy,s.rx*sx,s.ry*sy,0,0,7);ctx.fill();
+    label(s.name,x0+s.x*sx,y0+s.y*sy,'#fdf3d8',15);}
+  for(const l of LANTERNS){ctx.font='20px Georgia';ctx.textAlign='center';
+    ctx.fillText(l.lit?'🕯':'·',x0+l.x*sx,y0+l.y*sy);}
+  const t=questTarget();
+  if(t){ctx.fillStyle='#ffd98a';ctx.font='26px Georgia';ctx.fillText('✦',x0+t.x*sx,y0+t.y*sy);}
+  ctx.fillStyle='#b8f1d4';ctx.beginPath();
+  ctx.arc(x0+G.px*sx,y0+G.py*sy,6,0,7);ctx.fill();
+  label('🗺 Chart of the Lentera Archipelago — M to close',W/2,y0+30,'#ffe3a1',20);
+}
+function drawMinimap(){
+  const w=216,h=162,sx=w/WORLD.w,sy=h/WORLD.h;
+  mmx.fillStyle='#0d3554';mmx.fillRect(0,0,w,h);
+  for(const s of ISLANDS){mmx.fillStyle=`hsl(${s.hue},45%,44%)`;mmx.beginPath();
+    mmx.ellipse(s.x*sx,s.y*sy,s.rx*sx,s.ry*sy,0,0,7);mmx.fill();}
+  for(const l of LANTERNS){mmx.fillStyle=l.lit?'#ffd98a':'#7d8b96';
+    mmx.beginPath();mmx.arc(l.x*sx,l.y*sy,3.4,0,7);mmx.fill();}
+  const t=questTarget();
+  if(t){mmx.fillStyle='#ffcf7d';mmx.font='15px Georgia';mmx.textAlign='center';
+    mmx.fillText('✦',t.x*sx,t.y*sy+5);}
+  mmx.fillStyle='#b8f1d4';mmx.strokeStyle='#06283d';mmx.lineWidth=1.6;
+  mmx.beginPath();mmx.arc(G.px*sx,G.py*sy,4.6,0,7);mmx.fill();mmx.stroke();
+  mmx.fillStyle='rgba(253,243,216,.9)';mmx.font='bold 10px Georgia';mmx.textAlign='left';
+  mmx.fillText('LENTERA ARCHIPELAGO',6,13);
+}
+function refreshHud(){
+  $('litCount').textContent=LANTERNS.filter(l=>l.lit).length+' / 6';
+  $('clock').textContent=fmtClock(G.dawn);
+  $('dawnBar').firstElementChild.style.width=(G.dawn/480*100)+'%';
+  $('energyBar').firstElementChild.style.width=G.energy+'%';
+  $('score').textContent=G.score;$('oil').textContent=G.oil;
+  const t=questTarget();
+  $('questDist').textContent=t?('✦ '+Math.round(dist(G.px,G.py,t.x,t.y)/10)+
+    ' paces '+(G.inBoat?'by boat ⛵':'on foot 🚶')+' — follow the golden route'):'';
+}
+
+// ---------- flow ----------
+function resetWorld(){
+  LANTERNS.forEach(l=>{l.lit=false;l.flame=0;});
+  PICKUPS.forEach(p=>p.taken=false);
+  Object.assign(G,{quest:0,score:0,oil:0,energy:100,dawn:480,px:760,py:3350,
+    vx:0,vy:0,camX:760,camY:3350,clickTarget:null,chart:false,paused:false,won:false});
+}
+function startGame(){
+  audio();resetWorld();G.mode='play';
+  $('overlay').classList.add('hidden');
+  for(const id of['quest','stats','minimapBox','hint'])$(id).classList.remove('hidden');
+  refreshQuest();refreshHud();
+  toast('🌙 Night over Tanjung Awal. Speak with Elder Ratna to the north.',4.5);
+}
+$('ovBtn').addEventListener('click',startGame);
+$('ovText').textContent='A storm has snuffed the six great lanterns of the Lentera Archipelago, and the fishing fleet is feeling its way home through the dark. You are Sari, keeper of the dawn lanterns: walk the villages, sail between seven islands, gather golden oil, dodge the storm squalls, relight every lantern and ring the Dawn Bell before sunrise.';
+$('ovKeys').innerHTML='<kbd>W A S D</kbd> / arrows — walk &amp; sail &nbsp;·&nbsp; <kbd>Shift</kbd> hurry<br>'+
+  '<kbd>E</kbd> talk / light lantern / ring bell &nbsp;·&nbsp; click — travel there<br>'+
+  '<kbd>M</kbd> chart &nbsp;·&nbsp; <kbd>P</kbd> pause &nbsp;·&nbsp; stepping into the sea launches your boat ⛵';
+
+let last=performance.now();
+function frame(now){
+  const dt=Math.min(0.05,(now-last)/1000);last=now;
+  update(dt);drawWorld();
+  if(G.mode!=='title'){drawMinimap();refreshHud();}
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---------- screenshot poses & self-test (renders the real game) ----------
+// #shot1..#shot4 place Sari mid-voyage so stills show the living world;
+// #autotest plays the win and lose paths headlessly and reports in the title.
+function pose(n){
+  startGame();
+  const spots=[
+    {px:1400,py:2620,quest:3,oil:2,lit:1,dawn:410,score:640},   // sailing from Tanjung
+    {px:2520,py:2050,quest:6,oil:2,lit:4,dawn:300,score:1980},  // river valley approach
+    {px:2600,py:900, quest:8,oil:1,lit:6,dawn:150,score:3150},  // dawn bell island
+    {px:760, py:3260,quest:1,oil:1,lit:0,dawn:455,score:190},   // home village
+  ][n-1];
+  Object.assign(G,spots,{camX:spots.px,camY:spots.py});
+  LANTERNS.forEach((l,i)=>{l.lit=i<spots.lit;l.flame=l.lit?1:0;});
+  G.inBoat=!isLand(G.px,G.py);
+  refreshQuest();refreshHud();
+  toast(['⛵ Sailing the golden route to Pulau Kelapa','🌉 The river valley of Lembah Sungai',
+         '🌅 All six lanterns burn — ring the Dawn Bell!','🏝 Desa Tanjung Awal at nightfall'][n-1],30);
+}
+if(location.hash.startsWith('#shot'))pose(Number(location.hash.slice(5))||1);
+if(location.hash==='#autotest'){
+  const log=[];
+  startGame();
+  G.px=760;G.py=3180;interact();log.push('talk->quest'+G.quest);
+  G.oil=2;advanceQuest();log.push('oil->quest'+G.quest);
+  for(let i=0;i<6;i++){const l=LANTERNS[i];G.px=l.x;G.py=l.y;G.oil=2;interact();}
+  log.push('lit'+LANTERNS.filter(l=>l.lit).length+'->quest'+G.quest);
+  G.px=BELL.x;G.py=BELL.y;interact();
+  log.push('mode='+G.mode+' won='+G.won+' score='+G.score);
+  startGame();G.dawn=0.01;update(0.05);
+  log.push('lose mode='+G.mode+' won='+G.won);
+  startGame();G.energy=1;G.px=SQUALLS[0].x;G.py=SQUALLS[0].y;update(0.5);
+  log.push('squall mode='+G.mode);
+  document.title='AUTOTEST '+log.join(' | ');
+  const d=document.createElement('div');d.id='autotest';d.textContent=document.title;
+  d.style.cssText='position:fixed;left:8px;bottom:8px;z-index:9;background:#000;color:#7f7;padding:6px;font:14px monospace';
+  document.body.appendChild(d);
+}
+window.__lentera={G,LANTERNS,QUESTS,startGame,interact};
+</script>
+</body>
+</html>
